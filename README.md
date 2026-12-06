@@ -1,13 +1,31 @@
 # Hulotte
 
-Interface GNOME (GTK4 / libadwaita) pour AirDrop sous Linux, au-dessus d'[owly](https://github.com/t4t5/owly).
+Interface GNOME (GTK4 / libadwaita) pour échanger des fichiers avec un iPhone, un Mac ou tout appareil LocalSend :
+
+- **LocalSend**, dès maintenant, sur le réseau local, avec la [bibliothèque officielle de LocalSend](https://github.com/localsend/localsend/tree/main/packages/core) ;
+- **AirDrop**, avec [owly](https://github.com/t4t5/owly) et une carte Wi-Fi compatible (en cours ; une simulation est disponible dans les Préférences).
 
 ## État
 
-- `crates/hulotte-core` : le modèle commandes / événements entre l'interface et un backend AirDrop, et **un owly simulé** (`fake.rs`) : radio, un iPhone et un MacBook simulés, une offre de deux fichiers entrants (qui arrivent vraiment dans `~/Téléchargements`), envois acceptés par l'iPhone et refusés par le MacBook.
+- `crates/hulotte-core` : le modèle commandes / événements entre l'interface et les moteurs, l'aiguillage qui les fait tourner ensemble (`multi.rs`), **le moteur LocalSend** (`localsend.rs`), et **un owly simulé** (`fake.rs`) : radio, un iPhone et un MacBook simulés, une offre de deux fichiers entrants (qui arrivent vraiment dans `~/Téléchargements`), envois acceptés par l'iPhone et refusés par le MacBook.
 - `crates/hulotte` : l'application GNOME.
 - `data/nautilus` : l'entrée « Envoyer avec Hulotte… » du clic droit (extension nautilus-python, et un script de secours).
 - À venir : le backend owly réel (D-Bus `io.github.t4t5.Owly.Radio1` pour la radio, crate `owly-airdrop` pour le protocole).
+
+## LocalSend
+
+Hulotte utilise le code Rust officiel de LocalSend (dépendance git figée dans `crates/hulotte-core/Cargo.toml`) : pour suivre une nouvelle version de LocalSend, changer `rev`, puis `cargo update -p localsend` et `cargo test`.
+
+- Réglages dans **Préférences** : nom de l'appareil, dossier de réception, port (53317 par défaut).
+- L'appli LocalSend officielle et Hulotte ne peuvent pas écouter sur le même port en même temps : quittez l'une, ou changez le port.
+- Les messages texte reçus s'affichent, avec un bouton Copier.
+- Pas encore pris en charge : l'envoi de dossiers, le code PIN.
+
+Test sans interface, contre un autre appareil LocalSend :
+
+```sh
+cargo run -p hulotte-core --example localsend_peer -- "Mon test" 53318 /tmp/hulotte-test [FICHIER…]
+```
 
 ## Distributions
 

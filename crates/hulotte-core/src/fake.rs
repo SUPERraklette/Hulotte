@@ -17,6 +17,7 @@ use tokio::time::sleep;
 
 use crate::{
     Backend, Channels, Command, Event, IncomingRequest, OfferedFile, Peer, PeerId, RadioState,
+    Transport,
 };
 
 const IPHONE: &str = "fake-iphone";
@@ -163,6 +164,7 @@ fn radio(events: &async_channel::Sender<Event>, state: RadioState, reason: &str)
     emit(
         events,
         Event::Radio {
+            transport: Transport::AirDrop,
             state,
             reason: reason.into(),
         },
@@ -216,11 +218,13 @@ async fn visible_session(
 
     let iphone = Peer {
         id: PeerId(IPHONE.into()),
+        transport: Transport::AirDrop,
         name: "iPhone (simulé)".into(),
         model: Some("iPhone".into()),
     };
     let macbook = Peer {
         id: PeerId(MACBOOK.into()),
+        transport: Transport::AirDrop,
         name: "MacBook Air (simulé)".into(),
         model: Some("MacBook Air".into()),
     };
@@ -282,6 +286,7 @@ async fn offer_files(
     let files = sample_files();
     let request = IncomingRequest {
         id,
+        transport: Transport::AirDrop,
         sender_name: from.name.clone(),
         sender_model: from.model.clone(),
         files: files

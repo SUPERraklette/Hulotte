@@ -3,6 +3,7 @@
 //! For now the backend is hulotte-core's simulated owly; the real one
 //! replaces it once a supported Wi-Fi card is in the machine.
 
+mod settings;
 mod ui;
 
 use std::cell::OnceCell;

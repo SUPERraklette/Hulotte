@@ -14,6 +14,9 @@
 //! sender's: the UI must display it as plain text, never as markup.
 
 pub mod fake;
+#[cfg(feature = "localsend")]
+pub mod localsend;
+pub mod multi;
 
 use std::fmt;
 use std::future::Future;
@@ -30,10 +33,28 @@ impl fmt::Display for PeerId {
     }
 }
 
+/// How a device is reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Transport {
+    AirDrop,
+    LocalSend,
+}
+
+impl Transport {
+    pub fn label(self) -> &'static str {
+        match self {
+            Transport::AirDrop => "AirDrop",
+            Transport::LocalSend => "LocalSend",
+        }
+    }
+}
+
 /// A device that can receive from us.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Peer {
+    /// Unique across backends: each one prefixes its own ids.
     pub id: PeerId,
+    pub transport: Transport,
     /// The name its owner gave it, such as "iPhone de Marie".
     pub name: String,
     /// The hardware model, such as "iPhone", when it says.
@@ -60,6 +81,7 @@ pub struct OfferedFile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncomingRequest {
     pub id: u64,
+    pub transport: Transport,
     pub sender_name: String,
     pub sender_model: Option<String>,
     pub files: Vec<OfferedFile>,
@@ -92,7 +114,10 @@ pub enum Command {
 /// What the backend tells the UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    /// A transport came up or went down. For LocalSend, "up" means its
+    /// server and discovery run.
     Radio {
+        transport: Transport,
         state: RadioState,
         reason: String,
     },
@@ -113,6 +138,11 @@ pub enum Event {
     Received {
         id: u64,
         paths: Vec<PathBuf>,
+    },
+    /// A text message (LocalSend's "message" share): nothing to accept.
+    Message {
+        from: String,
+        text: String,
     },
     /// Links were shared: offer them, never open them unasked.
     ReceivedUrls {
@@ -187,7 +217,7 @@ pub fn spawn<B: Backend>(backend: B) -> std::io::Result<Handle> {
     let (command_tx, command_rx) = async_channel::unbounded();
     let (event_tx, event_rx) = async_channel::unbounded();
     let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_time()
+        .enable_all()
         .build()?;
     thread::Builder::new()
         .name("hulotte-backend".into())

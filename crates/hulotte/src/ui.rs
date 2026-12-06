@@ -10,10 +10,11 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use hulotte_core::fake::FakeBackend;
 use hulotte_core::{
-    Command, Event, Handle, IncomingRequest, Peer, PeerId, RadioState, format_size,
+    Command, Event, Handle, IncomingRequest, Peer, PeerId, RadioState, Transport, format_size,
 };
+
+use crate::settings::Settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum TransferKey {
@@ -37,6 +38,8 @@ struct State {
     /// Files given on the command line or by Nautilus, waiting for a device.
     pending_files: Vec<PathBuf>,
     next_transfer: u64,
+    /// Each transport's state, and why.
+    radios: HashMap<Transport, (RadioState, String)>,
 }
 
 pub struct Ui {
@@ -48,7 +51,11 @@ pub struct Ui {
     peers_group: adw::PreferencesGroup,
     no_peers_row: adw::ActionRow,
     transfers_group: adw::PreferencesGroup,
-    backend: Handle,
+    title: adw::WindowTitle,
+    backend: RefCell<Handle>,
+    /// Bumped when the backends restart: events of the old ones are ignored.
+    generation: Cell<u64>,
+    settings: RefCell<Settings>,
     /// Set while the code, not the user, moves the switch.
     syncing_switch: Cell<bool>,
     state: RefCell<State>,
@@ -56,30 +63,41 @@ pub struct Ui {
 
 impl Ui {
     pub fn new(app: &adw::Application) -> Rc<Self> {
-        let download_dir =
-            glib::user_special_dir(glib::UserDirectory::Downloads).unwrap_or_else(glib::home_dir);
-        let backend = hulotte_core::spawn(FakeBackend::new(download_dir))
-            .expect("start the AirDrop backend thread");
+        let settings = Settings::load();
+        let backend = settings
+            .start_backends()
+            .expect("start the backend threads");
 
-        let title = adw::WindowTitle::new("Hulotte", "Simulation — owly n’est pas branché");
+        let title = adw::WindowTitle::new("Hulotte", "");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
+        let menu = gio::Menu::new();
+        menu.append(Some("Préférences"), Some("app.preferences"));
+        menu.append(Some("À propos de Hulotte"), Some("app.about"));
+        let menu_button = gtk::MenuButton::builder()
+            .icon_name("open-menu-symbolic")
+            .menu_model(&menu)
+            .tooltip_text("Menu principal")
+            .primary(true)
+            .build();
+        header.pack_end(&menu_button);
 
         let banner = adw::Banner::builder().button_label("Annuler").build();
 
         let visible_row = adw::SwitchRow::builder()
-            .title("Recevoir et envoyer avec AirDrop")
+            .title("Visible des appareils à proximité")
             .subtitle("Désactivé")
             .build();
         let radio_group = adw::PreferencesGroup::builder()
             .description(
-                "Sur l’iPhone ou le Mac, réglez AirDrop sur « Tout le monde pendant 10 minutes ».",
+                "LocalSend : ouvrez l’appli LocalSend sur l’autre appareil, sur le même réseau. \
+                 AirDrop : réglez l’iPhone ou le Mac sur « Tout le monde pendant 10 minutes ».",
             )
             .build();
         radio_group.add(&visible_row);
 
         let no_peers_row = adw::ActionRow::builder()
             .title("Aucun appareil à proximité")
-            .subtitle("Activez AirDrop, puis ouvrez le menu Partager sur l’iPhone")
+            .subtitle("Activez la visibilité, puis ouvrez LocalSend ou le menu Partager sur l’autre appareil")
             .build();
         no_peers_row.add_css_class("dim-label");
         let peers_group = adw::PreferencesGroup::builder()
@@ -122,11 +140,15 @@ impl Ui {
             peers_group,
             no_peers_row,
             transfers_group,
-            backend,
+            title,
+            backend: RefCell::new(backend),
+            generation: Cell::new(0),
+            settings: RefCell::new(settings),
             syncing_switch: Cell::new(false),
             state: RefCell::default(),
         });
         ui.connect_signals();
+        ui.update_title();
         ui.listen();
         ui
     }
@@ -182,10 +204,44 @@ impl Ui {
         });
         self.app.add_action(&answer);
 
+        let preferences = gio::SimpleAction::new("preferences", None);
+        let ui = Rc::downgrade(self);
+        preferences.connect_activate(move |_, _| {
+            if let Some(ui) = ui.upgrade() {
+                ui.show_preferences();
+            }
+        });
+        self.app.add_action(&preferences);
+        self.app
+            .set_accels_for_action("app.preferences", &["<Control>comma"]);
+
+        let about = gio::SimpleAction::new("about", None);
+        let window = self.window.clone();
+        about.connect_activate(move |_, _| {
+            let dialog = adw::AboutDialog::builder()
+                .application_name("Hulotte")
+                .application_icon(crate::APP_ID)
+                .version(env!("CARGO_PKG_VERSION"))
+                .comments("Échanger des fichiers avec un iPhone, un Mac ou tout appareil LocalSend, depuis GNOME.")
+                .website("https://github.com/clacharm/Hulotte")
+                .issue_url("https://github.com/clacharm/Hulotte/issues")
+                .license_type(gtk::License::MitX11)
+                .build();
+            dialog.add_credit_section(
+                Some("Construit sur"),
+                &[
+                    "owly https://github.com/t4t5/owly",
+                    "LocalSend https://github.com/localsend/localsend",
+                ],
+            );
+            dialog.present(Some(&window));
+        });
+        self.app.add_action(&about);
+
         let ui = Rc::downgrade(self);
         self.window.connect_close_request(move |_| {
             if let Some(ui) = ui.upgrade() {
-                let _ = ui.backend.send(Command::Shutdown);
+                let _ = ui.backend.borrow().send(Command::Shutdown);
             }
             glib::Propagation::Proceed
         });
@@ -194,17 +250,22 @@ impl Ui {
     /// Feeds backend events into the window, on the GTK main loop.
     fn listen(self: &Rc<Self>) {
         let ui = Rc::downgrade(self);
-        let events = self.backend.events.clone();
+        let events = self.backend.borrow().events.clone();
+        let generation = self.generation.get();
         glib::spawn_future_local(async move {
             while let Ok(event) = events.recv().await {
                 let Some(ui) = ui.upgrade() else { break };
+                if ui.generation.get() != generation {
+                    continue; // The last words of backends that were replaced.
+                }
                 ui.handle(event);
             }
         });
     }
 
     fn command(&self, command: Command) {
-        if let Err(err) = self.backend.send(command) {
+        let result = self.backend.borrow().send(command);
+        if let Err(err) = result {
             self.toast(&err.to_string());
         }
     }
@@ -217,7 +278,12 @@ impl Ui {
 
     fn handle(self: &Rc<Self>, event: Event) {
         match event {
-            Event::Radio { state, reason } => self.radio_changed(state, &reason),
+            Event::Radio {
+                transport,
+                state,
+                reason,
+            } => self.radio_changed(transport, state, &reason),
+            Event::Message { from, text } => self.message(&from, &text),
             Event::PeerFound(peer) => self.peer_found(peer),
             Event::PeerLost(id) => self.peer_lost(&id),
             Event::Incoming(request) => self.incoming(request),
@@ -246,23 +312,244 @@ impl Ui {
         }
     }
 
-    fn radio_changed(&self, state: RadioState, reason: &str) {
-        let (subtitle, on) = match state {
-            RadioState::Idle => ("Désactivé", false),
-            RadioState::Starting => ("Démarrage de la radio…", true),
-            RadioState::Up => ("Visible des appareils à proximité", true),
-            RadioState::Stopping => ("Arrêt de la radio…", false),
+    fn radio_changed(&self, transport: Transport, state: RadioState, reason: &str) {
+        let was_active = self.visible_row.is_active();
+        let subtitle = {
+            let mut st = self.state.borrow_mut();
+            st.radios.insert(transport, (state, reason.to_string()));
+            let mut parts: Vec<(Transport, RadioState)> =
+                st.radios.iter().map(|(t, (s, _))| (*t, *s)).collect();
+            parts.sort_by_key(|(t, _)| t.label());
+            parts
+                .iter()
+                .map(|(t, s)| {
+                    let what = match s {
+                        RadioState::Idle => "désactivé",
+                        RadioState::Starting => "démarrage…",
+                        RadioState::Up => "visible",
+                        RadioState::Stopping => "arrêt…",
+                    };
+                    format!("{} : {what}", t.label())
+                })
+                .collect::<Vec<_>>()
+                .join(" · ")
         };
-        self.visible_row.set_subtitle(subtitle);
-        if self.visible_row.is_active() != on {
-            // The radio went down on its own (link lost, lease ended…).
-            self.syncing_switch.set(true);
-            self.visible_row.set_active(on);
-            self.syncing_switch.set(false);
-            if state == RadioState::Idle {
-                self.toast(&format!("AirDrop s’est arrêté : {reason}"));
-            }
+        self.visible_row.set_subtitle(&subtitle);
+
+        // A transport stopped while the user wants to be visible: say why.
+        if state == RadioState::Idle && was_active {
+            self.toast(&format!("{} s’est arrêté : {reason}", transport.label()));
         }
+        let any_on = self
+            .state
+            .borrow()
+            .radios
+            .values()
+            .any(|(s, _)| matches!(s, RadioState::Starting | RadioState::Up));
+        if was_active && !any_on && state == RadioState::Idle {
+            self.set_switch(false);
+        }
+    }
+
+    /// Moves the switch without telling the backends.
+    fn set_switch(&self, on: bool) {
+        self.syncing_switch.set(true);
+        self.visible_row.set_active(on);
+        self.syncing_switch.set(false);
+    }
+
+    fn update_title(&self) {
+        let settings = self.settings.borrow();
+        let subtitle = match (settings.localsend, settings.airdrop_simulation) {
+            (true, true) => "LocalSend · AirDrop simulé",
+            (true, false) => "LocalSend · AirDrop arrive avec owly",
+            (false, true) => "AirDrop simulé",
+            (false, false) => "Rien d’activé : voir les Préférences",
+        };
+        self.title.set_subtitle(subtitle);
+        self.visible_row.set_sensitive(settings.any_transport());
+    }
+
+    /// A LocalSend text message: show it, with a way to copy it.
+    fn message(&self, from: &str, text: &str) {
+        let heading = format!("Message de {from}");
+        let dialog = adw::AlertDialog::new(Some(&heading), Some(text));
+        dialog.set_heading_use_markup(false);
+        dialog.set_body_use_markup(false);
+        dialog.add_responses(&[("close", "Fermer"), ("copy", "Copier")]);
+        dialog.set_response_appearance("copy", adw::ResponseAppearance::Suggested);
+        dialog.set_default_response(Some("copy"));
+        dialog.set_close_response("close");
+        let text = text.to_string();
+        let window = self.window.clone();
+        dialog.connect_response(Some("copy"), move |_, _| {
+            window.clipboard().set_text(&text);
+        });
+        dialog.present(Some(&self.window));
+        if !self.window.is_active() {
+            let notification = gio::Notification::new(&heading);
+            notification.set_body(Some(&dialog.body()));
+            self.app.send_notification(None, &notification);
+        }
+    }
+
+    /// Stops the backends and starts them again from the settings.
+    fn restart_backends(self: &Rc<Self>) {
+        let _ = self.backend.borrow().send(Command::Shutdown);
+        self.generation.set(self.generation.get() + 1);
+        let was_on = self.visible_row.is_active();
+
+        // Forget what the old backends said.
+        let (peers, dialogs) = {
+            let mut st = self.state.borrow_mut();
+            st.radios.clear();
+            let peers: Vec<adw::ActionRow> = st.peers.drain().map(|(_, (_, row))| row).collect();
+            let dialogs: Vec<adw::AlertDialog> = st
+                .incoming
+                .drain()
+                .filter_map(|(_, (_, dialog))| dialog)
+                .collect();
+            (peers, dialogs)
+        };
+        for row in peers {
+            self.peers_group.remove(&row);
+        }
+        for dialog in dialogs {
+            dialog.force_close();
+        }
+        self.no_peers_row.set_visible(true);
+        self.visible_row.set_subtitle("Désactivé");
+
+        let started = self.settings.borrow().start_backends();
+        match started {
+            Ok(handle) => *self.backend.borrow_mut() = handle,
+            Err(err) => self.toast(&format!("Impossible de démarrer : {err}")),
+        }
+        self.listen();
+        self.update_title();
+        let any = self.settings.borrow().any_transport();
+        self.set_switch(was_on && any);
+        if was_on && any {
+            self.command(Command::SetVisible(true));
+        }
+    }
+
+    fn show_preferences(self: &Rc<Self>) {
+        let current = self.settings.borrow().clone();
+        let dialog = adw::PreferencesDialog::new();
+        dialog.set_title("Préférences");
+        let page = adw::PreferencesPage::new();
+        dialog.add(&page);
+
+        let general = adw::PreferencesGroup::builder()
+            .title("Cet appareil")
+            .build();
+        let alias = adw::EntryRow::builder()
+            .title("Nom vu par les autres appareils")
+            .text(&current.alias)
+            .build();
+        general.add(&alias);
+        let folder = adw::ActionRow::builder()
+            .title("Dossier de réception")
+            .subtitle(current.download_dir.display().to_string())
+            .use_markup(false)
+            .build();
+        let choose = gtk::Button::builder()
+            .label("Choisir…")
+            .valign(gtk::Align::Center)
+            .build();
+        choose.add_css_class("flat");
+        folder.add_suffix(&choose);
+        folder.set_activatable_widget(Some(&choose));
+        general.add(&folder);
+        page.add(&general);
+
+        let localsend = adw::PreferencesGroup::builder()
+            .title("LocalSend")
+            .description(
+                "Échange avec tout appareil qui a l’appli LocalSend (iPhone, Android, Mac, Windows), \
+                 sur le même réseau. L’appli LocalSend officielle et Hulotte ne peuvent pas utiliser \
+                 le même port en même temps : quittez-la, ou changez le port.",
+            )
+            .build();
+        let localsend_on = adw::SwitchRow::builder()
+            .title("Activer LocalSend")
+            .active(current.localsend)
+            .build();
+        let port = adw::SpinRow::with_range(1024.0, 65535.0, 1.0);
+        port.set_title("Port");
+        port.set_value(f64::from(current.localsend_port));
+        localsend_on
+            .bind_property("active", &port, "sensitive")
+            .sync_create()
+            .build();
+        localsend.add(&localsend_on);
+        localsend.add(&port);
+        page.add(&localsend);
+
+        let airdrop = adw::PreferencesGroup::builder()
+            .title("AirDrop")
+            .description(
+                "Le vrai AirDrop arrivera avec owly et une carte Wi-Fi compatible. \
+                 En attendant, la simulation montre un iPhone et un MacBook fictifs.",
+            )
+            .build();
+        let simulation = adw::SwitchRow::builder()
+            .title("Simulation AirDrop")
+            .active(current.airdrop_simulation)
+            .build();
+        airdrop.add(&simulation);
+        page.add(&airdrop);
+
+        let chosen_dir = Rc::new(RefCell::new(current.download_dir.clone()));
+        {
+            let chosen_dir = chosen_dir.clone();
+            let folder = folder.clone();
+            let window = self.window.clone();
+            choose.connect_clicked(move |_| {
+                let picker = gtk::FileDialog::builder()
+                    .title("Dossier de réception")
+                    .initial_folder(&gio::File::for_path(&*chosen_dir.borrow()))
+                    .build();
+                let chosen_dir = chosen_dir.clone();
+                let folder = folder.clone();
+                let window = window.clone();
+                glib::spawn_future_local(async move {
+                    if let Ok(dir) = picker.select_folder_future(Some(&window)).await
+                        && let Some(path) = dir.path()
+                    {
+                        folder.set_subtitle(&path.display().to_string());
+                        *chosen_dir.borrow_mut() = path;
+                    }
+                });
+            });
+        }
+
+        let ui = Rc::downgrade(self);
+        dialog.connect_closed(move |_| {
+            let Some(ui) = ui.upgrade() else { return };
+            let alias = alias.text().trim().to_string();
+            let new = Settings {
+                alias: if alias.is_empty() {
+                    current.alias.clone()
+                } else {
+                    alias
+                },
+                download_dir: chosen_dir.borrow().clone(),
+                localsend: localsend_on.is_active(),
+                localsend_port: port.value() as u16,
+                airdrop_simulation: simulation.is_active(),
+            };
+            if new == current {
+                return;
+            }
+            if let Err(err) = new.save() {
+                ui.toast(&format!("Préférences non enregistrées : {err}"));
+            }
+            *ui.settings.borrow_mut() = new;
+            ui.restart_backends();
+        });
+        dialog.present(Some(&self.window));
     }
 
     fn peer_found(self: &Rc<Self>, peer: Peer) {
@@ -273,9 +560,10 @@ impl Ui {
             .title(&peer.name)
             .use_markup(false)
             .build();
-        if let Some(model) = &peer.model {
-            row.set_subtitle(model);
-        }
+        row.set_subtitle(&match &peer.model {
+            Some(model) => format!("{} · {model}", peer.transport.label()),
+            None => peer.transport.label().to_string(),
+        });
         row.add_prefix(&gtk::Image::from_icon_name(device_icon(
             peer.model.as_deref(),
         )));
