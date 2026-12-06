@@ -15,7 +15,6 @@ use gtk::{gio, glib};
 pub const APP_ID: &str = "io.github.clacharm.Hulotte";
 
 fn main() -> glib::ExitCode {
-    gtk::Window::set_default_icon_name(APP_ID);
     let app = adw::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
@@ -28,6 +27,9 @@ fn main() -> glib::ExitCode {
         let ui = ui.clone();
         move |app: &adw::Application| ui.get_or_init(|| ui::Ui::new(app)).clone()
     };
+
+    // GTK is only initialised once the application starts up.
+    app.connect_startup(|_| gtk::Window::set_default_icon_name(APP_ID));
 
     let activate = get.clone();
     app.connect_activate(move |app| activate(app).present());
