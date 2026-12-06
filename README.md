@@ -24,3 +24,7 @@ cargo build --release
 install -Dm755 target/release/linuxdrop ~/.local/bin/linuxdrop
 install -Dm644 data/io.github.clacharm.LinuxDrop.desktop ~/.local/share/applications/io.github.clacharm.LinuxDrop.desktop
 ```
+
+## Licence
+
+MIT, voir [LICENSE](LICENSE).

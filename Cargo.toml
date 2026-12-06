@@ -6,6 +6,7 @@ members = ["crates/linuxdrop-core", "crates/linuxdrop"]
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
+license = "MIT"
 
 [workspace.dependencies]
 linuxdrop-core = { path = "crates/linuxdrop-core" }
