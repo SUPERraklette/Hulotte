@@ -1,4 +1,4 @@
-//! What the linuxDrop UI and an AirDrop backend say to each other.
+//! What the Hulotte UI and an AirDrop backend say to each other.
 //!
 //! The UI never talks to owly directly. It sends [`Command`]s and reads
 //! [`Event`]s through a [`Handle`]; the backend runs on its own thread with
@@ -190,7 +190,7 @@ pub fn spawn<B: Backend>(backend: B) -> std::io::Result<Handle> {
         .enable_time()
         .build()?;
     thread::Builder::new()
-        .name("linuxdrop-backend".into())
+        .name("hulotte-backend".into())
         .spawn(move || {
             runtime.block_on(backend.run(Channels {
                 commands: command_rx,

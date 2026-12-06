@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use linuxdrop_core::fake::FakeBackend;
-use linuxdrop_core::{
+use hulotte_core::fake::FakeBackend;
+use hulotte_core::{
     Command, Event, Handle, IncomingRequest, Peer, PeerId, RadioState, format_size,
 };
 
@@ -58,10 +58,10 @@ impl Ui {
     pub fn new(app: &adw::Application) -> Rc<Self> {
         let download_dir =
             glib::user_special_dir(glib::UserDirectory::Downloads).unwrap_or_else(glib::home_dir);
-        let backend = linuxdrop_core::spawn(FakeBackend::new(download_dir))
+        let backend = hulotte_core::spawn(FakeBackend::new(download_dir))
             .expect("start the AirDrop backend thread");
 
-        let title = adw::WindowTitle::new("linuxDrop", "Simulation — owly n’est pas branché");
+        let title = adw::WindowTitle::new("Hulotte", "Simulation — owly n’est pas branché");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
 
         let banner = adw::Banner::builder().button_label("Annuler").build();
@@ -107,7 +107,7 @@ impl Ui {
 
         let window = adw::ApplicationWindow::builder()
             .application(app)
-            .title("linuxDrop")
+            .title("Hulotte")
             .default_width(480)
             .default_height(640)
             .content(&view)

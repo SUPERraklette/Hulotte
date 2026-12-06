@@ -1,6 +1,6 @@
-//! linuxDrop: AirDrop for GNOME, on top of owly.
+//! Hulotte: AirDrop for GNOME, on top of owly.
 //!
-//! For now the backend is linuxdrop-core's simulated owly; the real one
+//! For now the backend is hulotte-core's simulated owly; the real one
 //! replaces it once a supported Wi-Fi card is in the machine.
 
 mod ui;
@@ -11,7 +11,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-pub const APP_ID: &str = "io.github.clacharm.LinuxDrop";
+pub const APP_ID: &str = "io.github.clacharm.Hulotte";
 
 fn main() -> glib::ExitCode {
     let app = adw::Application::builder()
@@ -19,7 +19,7 @@ fn main() -> glib::ExitCode {
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
 
-    // One window per application: a second launch, or "Open with linuxDrop"
+    // One window per application: a second launch, or "Open with Hulotte"
     // from Nautilus, reaches the running instance through GApplication.
     let ui: Rc<OnceCell<Rc<ui::Ui>>> = Rc::default();
     let get = {

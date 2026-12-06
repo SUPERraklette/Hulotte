@@ -1,6 +1,6 @@
 [package]
-name = "linuxdrop-core"
-description = "Backend-agnostic AirDrop model for linuxDrop: commands, events and a simulated owly"
+name = "hulotte-core"
+description = "Backend-agnostic AirDrop model for Hulotte: commands, events and a simulated owly"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

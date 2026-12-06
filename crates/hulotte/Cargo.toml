@@ -1,5 +1,5 @@
 [package]
-name = "linuxdrop"
+name = "hulotte"
 description = "GNOME front-end for AirDrop on Linux (owly)"
 version.workspace = true
 edition.workspace = true
@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-linuxdrop-core.workspace = true
+hulotte-core.workspace = true
 async-channel.workspace = true
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }

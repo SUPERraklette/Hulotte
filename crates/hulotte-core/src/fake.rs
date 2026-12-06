@@ -244,7 +244,7 @@ fn appear(events: &async_channel::Sender<Event>, shared: &SharedRef, peer: Peer)
 
 /// The files the simulated iPhone sends: real content, so they open.
 fn sample_files() -> Vec<(String, Vec<u8>)> {
-    let note = "Bonjour !\n\nCe fichier vient de l’iPhone simulé de linuxDrop.\n\
+    let note = "Bonjour !\n\nCe fichier vient de l’iPhone simulé de Hulotte.\n\
                 Avec une carte Wi-Fi compatible, owly remplacera cette simulation.\n";
     let mut svg = String::from(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"640\" height=\"400\">\
@@ -260,7 +260,7 @@ fn sample_files() -> Vec<(String, Vec<u8>)> {
     }
     svg.push_str(
         "<text x=\"320\" y=\"215\" font-size=\"40\" text-anchor=\"middle\" \
-         fill=\"white\" font-family=\"sans-serif\">linuxDrop</text></svg>\n",
+         fill=\"white\" font-family=\"sans-serif\">Hulotte</text></svg>\n",
     );
     vec![
         (
@@ -460,8 +460,7 @@ mod tests {
     }
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("linuxdrop-test-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("hulotte-test-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -519,7 +518,7 @@ mod tests {
     async fn iphone_accepts_and_macbook_declines() {
         let dir = temp_dir("send");
         let file =
-            std::env::temp_dir().join(format!("linuxdrop-test-payload-{}", std::process::id()));
+            std::env::temp_dir().join(format!("hulotte-test-payload-{}", std::process::id()));
         std::fs::write(&file, vec![0u8; 1000]).unwrap();
         let ui = start(&dir);
         ui.send(Command::SetVisible(true));
