@@ -14,10 +14,15 @@
 //! sender's: the UI must display it as plain text, never as markup.
 
 pub mod diagnostic;
+
+/// The TCP port the AirDrop receiver listens on, on `awdl0`.
+pub const AIRDROP_RECEIVE_PORT: u16 = 8771;
 pub mod fake;
 #[cfg(feature = "localsend")]
 pub mod localsend;
 pub mod multi;
+#[cfg(feature = "owly")]
+pub mod owly;
 
 use std::fmt;
 use std::future::Future;

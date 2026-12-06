@@ -5,9 +5,11 @@ use std::path::PathBuf;
 
 use gtk::glib;
 use hulotte_core::Handle;
+use hulotte_core::diagnostic::detect_owly;
 use hulotte_core::fake::FakeBackend;
 use hulotte_core::localsend::{LocalSendBackend, LocalSendConfig};
 use hulotte_core::multi::Multi;
+use hulotte_core::owly::{OwlyBackend, OwlyConfig};
 
 const GROUP: &str = "hulotte";
 
@@ -18,7 +20,11 @@ pub struct Settings {
     pub download_dir: PathBuf,
     pub localsend: bool,
     pub localsend_port: u16,
-    /// The simulated AirDrop, until owly and a Wi-Fi card are there.
+    /// AirDrop through owly, when owly is installed.
+    pub airdrop: bool,
+    /// The simulated AirDrop, for development: no switch in the
+    /// Preferences, `airdrop-simulation=true` in settings.ini or
+    /// HULOTTE_SIMULATION=1 turn it on.
     pub airdrop_simulation: bool,
 }
 
@@ -30,7 +36,8 @@ impl Default for Settings {
                 .unwrap_or_else(glib::home_dir),
             localsend: true,
             localsend_port: 53317,
-            airdrop_simulation: false,
+            airdrop: true,
+            airdrop_simulation: std::env::var_os("HULOTTE_SIMULATION").is_some_and(|v| v == "1"),
         }
     }
 }
@@ -78,8 +85,11 @@ impl Settings {
         {
             settings.localsend_port = port;
         }
-        if let Ok(on) = file.boolean(GROUP, "airdrop-simulation") {
-            settings.airdrop_simulation = on;
+        if let Ok(on) = file.boolean(GROUP, "airdrop") {
+            settings.airdrop = on;
+        }
+        if let Ok(true) = file.boolean(GROUP, "airdrop-simulation") {
+            settings.airdrop_simulation = true;
         }
         settings
     }
@@ -90,7 +100,7 @@ impl Settings {
         file.set_string(GROUP, "download-dir", &self.download_dir.to_string_lossy());
         file.set_boolean(GROUP, "localsend", self.localsend);
         file.set_integer(GROUP, "localsend-port", i32::from(self.localsend_port));
-        file.set_boolean(GROUP, "airdrop-simulation", self.airdrop_simulation);
+        file.set_boolean(GROUP, "airdrop", self.airdrop);
         std::fs::create_dir_all(config_dir())
             .map_err(|err| glib::Error::new(glib::FileError::Failed, &err.to_string()))?;
         file.save_to_file(path())
@@ -101,6 +111,12 @@ impl Settings {
         let mut multi = Multi::new();
         if self.airdrop_simulation {
             multi.add(FakeBackend::new(&self.download_dir))?;
+        } else if self.airdrop_active() {
+            multi.add(OwlyBackend::new(OwlyConfig {
+                alias: self.alias.clone(),
+                download_dir: self.download_dir.clone(),
+                state_dir: config_dir().join("airdrop"),
+            }))?;
         }
         if self.localsend {
             let mut config =
@@ -113,6 +129,29 @@ impl Settings {
 
     /// Whether anything can be visible at all.
     pub fn any_transport(&self) -> bool {
-        self.localsend || self.airdrop_simulation
+        self.localsend || self.airdrop_simulation || self.airdrop_active()
+    }
+
+    /// AirDrop is wanted, and owly is there to do it.
+    pub fn airdrop_active(&self) -> bool {
+        self.airdrop && detect_owly().is_some()
+    }
+
+    /// What is on, for the window's subtitle: "LocalSend · AirDrop".
+    pub fn transports(&self) -> String {
+        let mut on = Vec::new();
+        if self.localsend {
+            on.push("LocalSend");
+        }
+        if self.airdrop_simulation {
+            on.push("AirDrop (simulation)");
+        } else if self.airdrop_active() {
+            on.push("AirDrop");
+        }
+        if on.is_empty() {
+            "Rien d’activé : voir les Préférences".to_string()
+        } else {
+            on.join(" · ")
+        }
     }
 }

@@ -9,6 +9,7 @@ fn main() {
         localsend_listening: false,
         download_dir: format!("{home}/Téléchargements").into(),
         identity_dir: format!("{home}/.config/hulotte/localsend").into(),
+        airdrop_enabled: true,
         airdrop_simulation: false,
     };
     print!(

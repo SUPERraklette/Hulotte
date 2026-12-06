@@ -10,6 +10,54 @@ use std::net::{Ipv4Addr, TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Where owly is installed, when it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwlyInstall {
+    /// owlyd's D-Bus activation file: what Hulotte needs.
+    pub service: PathBuf,
+    /// The `owly` command, for `owly doctor` and the like.
+    pub cli: Option<PathBuf>,
+    pub version: Option<String>,
+}
+
+impl OwlyInstall {
+    /// "owly 0.5.0 (/usr/bin/owly)", for the Preferences.
+    pub fn describe(&self) -> String {
+        let version = self.version.as_deref().unwrap_or("owly");
+        match &self.cli {
+            Some(cli) => format!("{version} ({})", cli.display()),
+            None => format!("{version} (service {})", self.service.display()),
+        }
+    }
+}
+
+/// Looks for owly: its D-Bus service (packages, NixOS, /usr/local), and
+/// its command in PATH.
+pub fn detect_owly() -> Option<OwlyInstall> {
+    const NAME: &str = "io.github.t4t5.Owly.service";
+    let service = [
+        "/usr/share/dbus-1/system-services",
+        "/usr/local/share/dbus-1/system-services",
+        "/run/current-system/sw/share/dbus-1/system-services",
+    ]
+    .iter()
+    .map(|dir| Path::new(dir).join(NAME))
+    .find(|path| path.exists())?;
+    let cli = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|dir| dir.join("owly"))
+            .find(|path| path.is_file())
+    });
+    let version = cli.as_ref().and_then(|cli| {
+        output(&cli.to_string_lossy(), &["--version"]).map(|v| v.trim().to_string())
+    });
+    Some(OwlyInstall {
+        service,
+        cli,
+        version: version.filter(|v| !v.is_empty()),
+    })
+}
+
 /// LocalSend's multicast group.
 const LOCALSEND_GROUP: Ipv4Addr = Ipv4Addr::new(224, 0, 0, 167);
 
@@ -83,6 +131,7 @@ pub struct Input {
     pub localsend_listening: bool,
     pub download_dir: PathBuf,
     pub identity_dir: PathBuf,
+    pub airdrop_enabled: bool,
     pub airdrop_simulation: bool,
 }
 
@@ -588,22 +637,50 @@ fn airdrop(input: &Input, interfaces: &[Interface], checks: &mut Vec<Check>) {
         ));
     }
 
-    let owly = Path::new("/usr/share/dbus-1/system-services/io.github.t4t5.Owly.service").exists();
-    checks.push(if owly {
-        Check::new(
+    let owly = detect_owly();
+    checks.push(match &owly {
+        Some(install) => Check::new(
             Section::AirDrop,
             "owly",
             Status::Ok,
-            "Le service owlyd est installé.",
-        )
-    } else {
-        Check::new(
+            format!("Installé : {}.", install.describe()),
+        ),
+        None => Check::new(
             Section::AirDrop,
             "owly",
             Status::Info,
-            "Pas installé. Il faudra owly pour le vrai AirDrop : github.com/t4t5/owly.",
-        )
+            "Pas installé : AirDrop en a besoin (github.com/t4t5/owly, paquets pour Fedora, \
+             Debian, Ubuntu, Arch et NixOS).",
+        ),
     });
+    if let (Some(install), true) = (&owly, input.airdrop_enabled)
+        && let Some(cli) = &install.cli
+    {
+        checks.push(
+            Check::new(
+                Section::AirDrop,
+                "Compatibilité de la carte",
+                Status::Info,
+                "owly peut tester la carte en détail et dire ce qui bloque.",
+            )
+            .with_fix(Fix::Copy {
+                label: "Copier « owly doctor »".into(),
+                text: format!("{} doctor", cli.display()),
+            }),
+        );
+    }
+    if owly.is_some() && input.airdrop_enabled {
+        checks.push(Check::new(
+            Section::AirDrop,
+            "Pare-feu sur awdl0",
+            Status::Info,
+            format!(
+                "Les iPhone envoient sur le port TCP {} de l’interface awdl0 : si un pare-feu \
+                 la filtre, autorisez ce port (zone « trusted » sous firewalld).",
+                crate::AIRDROP_RECEIVE_PORT
+            ),
+        ));
+    }
 
     let bluetooth = std::fs::read_dir("/sys/class/bluetooth")
         .map(|mut d| d.next().is_some())
@@ -623,10 +700,15 @@ fn airdrop(input: &Input, interfaces: &[Interface], checks: &mut Vec<Check>) {
         Section::AirDrop,
         "AirDrop dans Hulotte",
         Status::Info,
-        if input.airdrop_simulation {
-            "Simulation activée : l’iPhone et le MacBook affichés sont fictifs."
-        } else {
-            "Pas encore branché sur owly ; une simulation existe dans les Préférences."
+        match (
+            input.airdrop_simulation,
+            input.airdrop_enabled,
+            owly.is_some(),
+        ) {
+            (true, _, _) => "Simulation activée : l’iPhone et le MacBook affichés sont fictifs.",
+            (false, true, true) => "Activé, par owly.",
+            (false, true, false) => "Inactif tant qu’owly n’est pas installé.",
+            (false, false, _) => "Désactivé dans les Préférences.",
         },
     ));
 }
@@ -642,6 +724,7 @@ mod tests {
             localsend_listening: false,
             download_dir: dir.join("dl"),
             identity_dir: dir.join("id"),
+            airdrop_enabled: true,
             airdrop_simulation: false,
         }
     }

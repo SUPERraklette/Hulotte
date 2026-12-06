@@ -377,13 +377,8 @@ impl Ui {
 
     fn update_title(&self) {
         let settings = self.settings.borrow();
-        let subtitle = match (settings.localsend, settings.airdrop_simulation) {
-            (true, true) => "LocalSend · AirDrop simulé",
-            (true, false) => "LocalSend · AirDrop arrive avec owly",
-            (false, true) => "AirDrop simulé",
-            (false, false) => "Rien d’activé : voir les Préférences",
-        };
-        self.title.set_subtitle(subtitle);
+        let subtitle = settings.transports();
+        self.title.set_subtitle(&subtitle);
         self.visible_row.set_sensitive(settings.any_transport());
     }
 
@@ -466,6 +461,7 @@ impl Ui {
                 localsend_listening: listening,
                 download_dir: settings.download_dir.clone(),
                 identity_dir: crate::settings::identity_dir(),
+                airdrop_enabled: settings.airdrop,
                 airdrop_simulation: settings.airdrop_simulation,
             }
         });
@@ -527,15 +523,58 @@ impl Ui {
         let airdrop = adw::PreferencesGroup::builder()
             .title("AirDrop")
             .description(
-                "Le vrai AirDrop arrivera avec owly et une carte Wi-Fi compatible. \
-                 En attendant, la simulation montre un iPhone et un MacBook fictifs.",
+                "Échange avec les iPhone, iPad et Mac à proximité, sans appli à installer \
+                 sur eux (réglés sur « Tout le monde pendant 10 minutes »). Il faut owly et \
+                 une carte Wi-Fi compatible.",
             )
             .build();
-        let simulation = adw::SwitchRow::builder()
-            .title("Simulation AirDrop")
-            .active(current.airdrop_simulation)
+        let airdrop_on = adw::SwitchRow::builder()
+            .title("Activer AirDrop")
+            .active(current.airdrop)
             .build();
-        airdrop.add(&simulation);
+        let owly_row = adw::ActionRow::builder()
+            .title("owly")
+            .use_markup(false)
+            .build();
+        let detect = gtk::Button::builder()
+            .icon_name("view-refresh-symbolic")
+            .tooltip_text("Détecter à nouveau")
+            .valign(gtk::Align::Center)
+            .build();
+        detect.add_css_class("flat");
+        let install = gtk::LinkButton::builder()
+            .label("Installer owly")
+            .uri("https://github.com/t4t5/owly#install")
+            .valign(gtk::Align::Center)
+            .build();
+        owly_row.add_suffix(&install);
+        owly_row.add_suffix(&detect);
+        // Greyed out without owly: there is nothing to turn on.
+        let show_owly = {
+            let (owly_row, airdrop_on, install) =
+                (owly_row.clone(), airdrop_on.clone(), install.clone());
+            move || match hulotte_core::diagnostic::detect_owly() {
+                Some(found) => {
+                    owly_row.set_subtitle(&format!("Détecté : {}", found.describe()));
+                    airdrop_on.set_sensitive(true);
+                    airdrop_on.set_subtitle("");
+                    install.set_visible(false);
+                }
+                None => {
+                    owly_row.set_subtitle(
+                        "Introuvable : installez-le (paquets Fedora, Debian, Ubuntu, Arch, NixOS), \
+                         puis détectez à nouveau.",
+                    );
+                    airdrop_on.set_sensitive(false);
+                    airdrop_on.set_subtitle("Indisponible sans owly");
+                    install.set_visible(true);
+                }
+            }
+        };
+        show_owly();
+        detect.connect_clicked(move |_| show_owly());
+        airdrop.add(&airdrop_on);
+        airdrop.add(&owly_row);
         page.add(&airdrop);
 
         let chosen_dir = Rc::new(RefCell::new(current.download_dir.clone()));
@@ -575,7 +614,8 @@ impl Ui {
                 download_dir: chosen_dir.borrow().clone(),
                 localsend: localsend_on.is_active(),
                 localsend_port: port.value() as u16,
-                airdrop_simulation: simulation.is_active(),
+                airdrop: airdrop_on.is_active(),
+                airdrop_simulation: current.airdrop_simulation,
             };
             if new == current {
                 return;
