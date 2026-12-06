@@ -14,6 +14,7 @@ use gtk::{gio, glib};
 pub const APP_ID: &str = "io.github.clacharm.Hulotte";
 
 fn main() -> glib::ExitCode {
+    gtk::Window::set_default_icon_name(APP_ID);
     let app = adw::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_OPEN)

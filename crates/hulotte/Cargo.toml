@@ -10,4 +10,4 @@ license.workspace = true
 hulotte-core.workspace = true
 async-channel.workspace = true
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
-adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
