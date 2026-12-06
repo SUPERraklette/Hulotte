@@ -1,0 +1,13 @@
+[package]
+name = "linuxdrop-core"
+description = "Backend-agnostic AirDrop model for linuxDrop: commands, events and a simulated owly"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+async-channel.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

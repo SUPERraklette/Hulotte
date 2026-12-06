@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=linuxDrop
+GenericName=AirDrop
+Comment=Échanger des fichiers avec un iPhone ou un Mac
+Exec=linuxdrop %F
+Icon=send-to-symbolic
+Terminal=false
+Categories=Network;FileTransfer;GTK;GNOME;
+Keywords=airdrop;iphone;mac;partage;envoyer;
+MimeType=application/octet-stream;
+StartupNotify=true
+DBusActivatable=false
