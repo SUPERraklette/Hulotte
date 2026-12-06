@@ -17,6 +17,7 @@ owly = ["dep:owly-airdrop", "dep:owly-awdl", "dep:owlyd", "dep:zbus", "dep:rustl
 [dependencies]
 async-channel.workspace = true
 tokio.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std"] }
 localsend = { git = "https://github.com/localsend/localsend", rev = "2da80e7877490586e5352262a3d96b59279b2c2a", features = ["discovery", "http", "multicast"], optional = true }
 mime_guess = { version = "2.0", optional = true }
 bytes = { version = "1", optional = true }

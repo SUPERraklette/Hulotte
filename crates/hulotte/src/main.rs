@@ -1,7 +1,7 @@
 //! Hulotte: AirDrop for GNOME, on top of owly.
 //!
-//! For now the backend is hulotte-core's simulated owly; the real one
-//! replaces it once a supported Wi-Fi card is in the machine.
+//! `hulotte --debug` (or HULOTTE_DEBUG=1) logs everything to the terminal
+//! and to ~/.cache/hulotte/debug.log.
 
 mod diagnostic_ui;
 mod settings;
@@ -15,7 +15,25 @@ use gtk::{gio, glib};
 
 pub const APP_ID: &str = "io.github.clacharm.Hulotte";
 
+/// The tracing filter of the debug mode, unless HULOTTE_DEBUG gives one.
+const DEBUG_FILTER: &str =
+    "info,hulotte=debug,hulotte_core=debug,owly_airdrop=debug,owlyd=debug,localsend=debug";
+
 fn main() -> glib::ExitCode {
+    // --debug is ours: GApplication would take it for a file to open.
+    let mut args: Vec<String> = std::env::args().collect();
+    let flag = args.iter().any(|a| a == "--debug");
+    args.retain(|a| a != "--debug");
+    let env = std::env::var("HULOTTE_DEBUG")
+        .ok()
+        .filter(|v| !v.is_empty() && v != "0");
+    if flag || env.is_some() {
+        let filter = env
+            .filter(|v| v != "1")
+            .unwrap_or_else(|| DEBUG_FILTER.to_string());
+        hulotte_core::debug::init(&filter);
+    }
+
     let app = adw::Application::builder()
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_OPEN)
@@ -39,5 +57,5 @@ fn main() -> glib::ExitCode {
         ui.offer_files(files.iter().filter_map(|f| f.path()).collect());
         ui.present();
     });
-    app.run()
+    app.run_with_args(&args)
 }

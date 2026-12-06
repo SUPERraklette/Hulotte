@@ -13,6 +13,7 @@
 //! Every string that comes from a peer (names, models, file names) is the
 //! sender's: the UI must display it as plain text, never as markup.
 
+pub mod debug;
 pub mod diagnostic;
 
 /// The TCP port the AirDrop receiver listens on, on `awdl0`.

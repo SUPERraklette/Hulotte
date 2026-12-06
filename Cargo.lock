@@ -1189,6 +1189,7 @@ dependencies = [
  "rustls",
  "tokio",
  "tokio-util",
+ "tracing-subscriber",
  "zbus",
 ]
 

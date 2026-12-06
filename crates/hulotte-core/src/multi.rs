@@ -116,6 +116,7 @@ impl Backend for Multi {
             let routes = routes.clone();
             forwarders.push(tokio::spawn(async move {
                 while let Ok(event) = part_events.recv().await {
+                    crate::debug!("événement (moteur {index}) : {event:?}");
                     let event = routes.lock().unwrap().translate(index, event);
                     if events.send(event).await.is_err() {
                         break;
@@ -126,6 +127,7 @@ impl Backend for Multi {
 
         loop {
             let command = commands.recv().await.unwrap_or(Command::Shutdown);
+            crate::debug!("commande : {command:?}");
             match command {
                 Command::SetVisible(visible) => {
                     for part in &self.parts {

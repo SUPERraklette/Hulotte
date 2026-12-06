@@ -108,6 +108,8 @@ impl Settings {
 
     /// Starts the backends these settings ask for.
     pub fn start_backends(&self) -> std::io::Result<Handle> {
+        hulotte_core::debug!("réglages : {self:?}");
+        hulotte_core::debug!("owly : {:?}", detect_owly());
         let mut multi = Multi::new();
         if self.airdrop_simulation {
             multi.add(FakeBackend::new(&self.download_dir))?;

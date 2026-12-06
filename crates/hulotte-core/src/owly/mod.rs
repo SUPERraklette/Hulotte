@@ -86,7 +86,9 @@ enum Internal {
 /// A visible session.
 struct Running {
     radio: RadioProxy<'static>,
-    lease: u64,
+    /// Ours to give back; None when we share a radio someone else holds
+    /// (`owly radio up` in a terminal).
+    lease: Option<u64>,
     sender: Arc<Sender>,
     tasks: Vec<JoinHandle<()>>,
     // Dropped with the session: the mDNS announcement and the BLE advert end.
@@ -198,14 +200,35 @@ impl State {
             .receive_radio_state()
             .await
             .map_err(|e| radio_error(&e))?;
-        let (lease, link) = radio.acquire(0).await.map_err(|e| radio_error(&e))?;
+        crate::debug!("owly : demande de la radio à owlyd (Acquire)");
+        let (lease, watched, link) = match radio.acquire(0).await {
+            Ok((lease, link)) => {
+                crate::debug!("owly : radio obtenue, bail {lease}, lien {link:?}");
+                (Some(lease), lease, link)
+            }
+            // Someone already holds it, such as `owly radio up`: share it.
+            Err(e) if api::api_error(&e).is_some_and(|(name, _)| name == "Busy") => {
+                crate::debug!("owly : radio déjà prise ({e}), on la partage");
+                let link = radio.link().await.map_err(|e| radio_error(&e))?;
+                let held = radio.lease().await.unwrap_or(0);
+                crate::debug!("owly : bail {held} d’un autre programme, lien {link:?}");
+                (None, held, link)
+            }
+            Err(e) => {
+                crate::debug!("owly : Acquire refusé : {e:?}");
+                return Err(radio_error(&e));
+            }
+        };
 
-        // From here on, the radio is ours: give it back if anything fails.
+        // From here on, the radio may be ours: give it back if anything fails.
         let started = self.start_on_link(&radio, &link).await;
         let (sender, mut tasks, registration, advert) = match started {
             Ok(parts) => parts,
             Err(reason) => {
-                let _ = radio.release(lease).await;
+                crate::debug!("owly : échec au démarrage : {reason}");
+                if let Some(lease) = lease {
+                    let _ = radio.release(lease).await;
+                }
                 return Err(reason);
             }
         };
@@ -214,7 +237,13 @@ impl State {
         tasks.push(tokio::spawn(async move {
             while let Some(signal) = states.next().await {
                 let Ok(args) = signal.args() else { continue };
-                if args.lease == lease && args.state == "idle" {
+                crate::debug!(
+                    "owly : StateChanged bail {} → {} ({})",
+                    args.lease,
+                    args.state,
+                    args.reason
+                );
+                if args.lease == watched && args.state == "idle" {
                     let _ = internal.send(Internal::RadioDown(args.reason.to_string()));
                     break;
                 }
@@ -254,6 +283,12 @@ impl State {
             .parse()
             .map_err(|_| format!("adresse du lien illisible : {}", link.address))?;
         let index = link.index;
+        crate::debug!(
+            "owly : lien {} (index {index}), adresse {addr}, MAC {}, annonce {:?}",
+            link.interface,
+            link.mac,
+            link.announce
+        );
         let burst = link.announce.map(|a| mdns::Burst {
             count: a.count,
             interval: a.interval,
@@ -282,6 +317,7 @@ impl State {
         )
         .await
         .map_err(|e| format!("le récepteur ne démarre pas sur le port {RECEIVE_PORT} : {e}"))?;
+        crate::debug!("owly : récepteur à l’écoute sur [{addr}%{index}]:{RECEIVE_PORT}");
         let mut tasks = vec![tokio::spawn(receiver.run())];
         let internal = self.internal_tx.clone();
         tasks.push(tokio::spawn(async move {
@@ -302,6 +338,10 @@ impl State {
             })
             .await
             .map_err(|e| format!("annonce mDNS : {e}"))?;
+        crate::debug!(
+            "owly : annoncé en mDNS comme {service_id} ({:?})",
+            self.config.alias
+        );
 
         // BLE-1: wakes Apple devices nearby, so they answer /Discover.
         let advert = match async {
@@ -312,8 +352,12 @@ impl State {
         }
         .await
         {
-            Ok(guard) => Some(guard),
+            Ok(guard) => {
+                crate::debug!("owly : annonce Bluetooth (BLE) active");
+                Some(guard)
+            }
             Err(e) => {
+                crate::debug!("owly : pas d’annonce Bluetooth : {e}");
                 self.emit(Event::Error(format!(
                     "AirDrop sans Bluetooth ({e}) : un iPhone en veille ne verra pas Hulotte"
                 )));
@@ -356,7 +400,10 @@ impl State {
         for task in &running.tasks {
             task.abort();
         }
-        let _ = running.radio.release(running.lease).await;
+        if let Some(lease) = running.lease {
+            crate::debug!("owly : rend la radio (bail {lease})");
+            let _ = running.radio.release(lease).await;
+        }
         drop(running);
         self.after_dark(reason);
     }
@@ -398,6 +445,7 @@ impl State {
     }
 
     fn listed(&mut self, listed: Listed) {
+        crate::debug!("owly : récepteur trouvé : {listed:?}");
         // The same device can answer by mDNS and as an AWDL peer: list it once.
         if self
             .peers
@@ -419,6 +467,7 @@ impl State {
     }
 
     fn receiver_event(&mut self, event: ReceiverEvent) {
+        crate::debug!("owly : récepteur : {event:?}");
         match event {
             ReceiverEvent::Discovered { .. } => {}
             ReceiverEvent::Request(request) => {
@@ -514,6 +563,11 @@ impl State {
                     }
                 })
             };
+            crate::debug!(
+                "owly : envoi {transfer} à {:?} ({}) : {paths:?}",
+                target.name,
+                target.addr
+            );
             let outcome = sender
                 .send(
                     target.addr,
@@ -522,6 +576,7 @@ impl State {
                     Some(progress_tx),
                 )
                 .await;
+            crate::debug!("owly : envoi {transfer} terminé : {outcome:?}");
             let _ = forward.await;
             let event = match outcome {
                 Ok(Outcome::Delivered) => Event::SendDone { transfer },
@@ -552,9 +607,11 @@ async fn browse_mdns(
         match event {
             BrowseEvent::Found(found) => {
                 let addr = SocketAddrV6::new(found.addr, found.port, 0, index);
-                if let Ok(Ok(Some(receiver))) =
-                    tokio::time::timeout(Duration::from_secs(5), sender.discover(addr)).await
-                {
+                crate::debug!("owly : mDNS a trouvé {found:?}, /Discover…");
+                let answer =
+                    tokio::time::timeout(Duration::from_secs(5), sender.discover(addr)).await;
+                crate::debug!("owly : /Discover {addr} → {answer:?}");
+                if let Ok(Ok(Some(receiver))) = answer {
                     let _ = internal.send(Internal::Listed(Listed {
                         instance: found.instance,
                         name: receiver.computer_name,
@@ -564,6 +621,7 @@ async fn browse_mdns(
                 }
             }
             BrowseEvent::Lost(instance) => {
+                crate::debug!("owly : mDNS a perdu {instance}");
                 let _ = internal.send(Internal::Lost(instance));
             }
         }
@@ -586,14 +644,15 @@ async fn knock_peers(
             .iter()
             .filter_map(|p| p.get("mac")?.downcast_ref::<String>().ok()?.parse().ok())
             .collect();
+        crate::debug!("owly : pairs AWDL : {macs:?}");
         for mac in macs {
             if answered.contains(&mac) {
                 continue;
             }
             let addr = SocketAddrV6::new(mac.link_local(), AIRDROP_PORT, 0, index);
-            let Ok(Ok(Some(receiver))) =
-                tokio::time::timeout(Duration::from_secs(3), sender.discover(addr)).await
-            else {
+            let answer = tokio::time::timeout(Duration::from_secs(3), sender.discover(addr)).await;
+            crate::debug!("owly : /Discover pair AWDL {mac} ({addr}) → {answer:?}");
+            let Ok(Ok(Some(receiver))) = answer else {
                 continue;
             };
             answered.insert(mac);

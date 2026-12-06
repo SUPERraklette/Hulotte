@@ -83,6 +83,18 @@ Menu ☰ > **Diagnostic** vérifie le réseau local, le pare-feu (firewalld, ufw
 
 Sans interface : `cargo run -p hulotte-core --example diagnostic`.
 
+## Mode debug
+
+Quand quelque chose ne marche pas, quittez Hulotte (menu ☰ > Quitter, ou `pkill -x hulotte`), puis lancez-le depuis un terminal :
+
+```sh
+hulotte --debug
+```
+
+Tout s'affiche dans le terminal et est aussi écrit dans `~/.cache/hulotte/debug.log` : réglages, owly détecté ou non, chaque commande et chaque événement, et pour AirDrop chaque étape (radio demandée à owlyd, lien `awdl0`, annonces mDNS et Bluetooth, pairs AWDL interrogés, réponses `/Discover`, envois et réceptions), avec les traces internes d'owly et de LocalSend. Joignez ce fichier à un signalement de bug.
+
+Plus de détails : `HULOTTE_DEBUG=trace hulotte` (ou tout filtre `tracing`, par exemple `HULOTTE_DEBUG=info,owly_airdrop=trace`).
+
 ## Développement
 
 ```sh
