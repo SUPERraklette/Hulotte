@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Service
+# Plasma 6 (KF6) lit ~/.local/share/kio/servicemenus/, Plasma 5
+# ~/.local/share/kservices5/ServiceMenus/ ; install.sh installe les deux.
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+MimeType=all/allfiles;
+Actions=sendWithHulotte;
+X-KDE-Priority=TopLevel
+
+[Desktop Action sendWithHulotte]
+Name=Envoyer avec Hulotte…
+Name[en]=Send with Hulotte…
+Icon=io.github.clacharm.Hulotte
+Exec=hulotte %F

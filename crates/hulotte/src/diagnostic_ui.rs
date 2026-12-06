@@ -21,6 +21,9 @@ pub fn present(parent: &impl IsA<gtk::Widget>, input: impl Fn() -> Input + 'stat
     let dialog = adw::PreferencesDialog::new();
     dialog.set_title("Diagnostic");
     dialog.set_search_enabled(false);
+    // Room for every section; it still shrinks on small screens.
+    dialog.set_content_width(680);
+    dialog.set_content_height(820);
     let page = adw::PreferencesPage::new();
     dialog.add(&page);
     let view = Rc::new(View {
@@ -92,7 +95,21 @@ fn show(view: &Rc<View>, checks: &[Check]) {
             "error",
         ),
     };
-    let row = adw::ActionRow::builder().title(title).build();
+    // Name what is wrong: the rows may be far below.
+    let problems: Vec<String> = checks
+        .iter()
+        .filter(|c| matches!(c.status, Status::Error | Status::Warning))
+        .map(|c| format!("{} : {}", c.section.title(), c.title))
+        .collect();
+    let row = adw::ActionRow::builder()
+        .title(title)
+        .subtitle(if problems.is_empty() {
+            "Rien ne bloque les échanges.".to_string()
+        } else {
+            format!("{} — détails ci-dessous", problems.join(" · "))
+        })
+        .use_markup(false)
+        .build();
     let image = gtk::Image::from_icon_name(icon);
     image.add_css_class(class);
     row.add_prefix(&image);
@@ -127,8 +144,17 @@ fn show(view: &Rc<View>, checks: &[Check]) {
     summary.add(&row);
     add_group(view, summary);
 
+    // Sections with something to fix come first.
+    let troubled = |section: Section| {
+        checks
+            .iter()
+            .any(|c| c.section == section && matches!(c.status, Status::Error | Status::Warning))
+    };
+    let mut ordered: Vec<&Check> = checks.iter().collect();
+    ordered.sort_by_key(|c| (!troubled(c.section), c.section));
+
     let mut current: Option<(Section, adw::PreferencesGroup)> = None;
-    for check in checks {
+    for check in ordered {
         if current.as_ref().map(|(s, _)| *s) != Some(check.section) {
             if let Some((_, group)) = current.take() {
                 add_group(view, group);

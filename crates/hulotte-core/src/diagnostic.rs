@@ -569,9 +569,10 @@ fn airdrop(input: &Input, interfaces: &[Interface], checks: &mut Vec<Check>) {
         checks.push(Check::new(
             Section::AirDrop,
             "Carte Wi-Fi",
-            Status::Error,
-            "Aucune carte Wi-Fi : AirDrop en a besoin (par exemple une Intel AX210). LocalSend, lui, \
-             marche aussi en Ethernet.",
+            // Not a fault: LocalSend works without one, only AirDrop needs it.
+            Status::Info,
+            "Aucune carte Wi-Fi : sans elle, pas d’AirDrop (il en faut une compatible owly, par exemple \
+             une Intel AX210). LocalSend, lui, marche aussi en Ethernet.",
         ));
     }
     for (name, driver) in &cards {
