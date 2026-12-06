@@ -72,6 +72,7 @@ impl Ui {
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         let menu = gio::Menu::new();
         menu.append(Some("Préférences"), Some("app.preferences"));
+        menu.append(Some("Diagnostic"), Some("app.diagnostic"));
         menu.append(Some("À propos de Hulotte"), Some("app.about"));
         let menu_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
@@ -215,6 +216,15 @@ impl Ui {
         self.app
             .set_accels_for_action("app.preferences", &["<Control>comma"]);
 
+        let diagnostic = gio::SimpleAction::new("diagnostic", None);
+        let ui = Rc::downgrade(self);
+        diagnostic.connect_activate(move |_, _| {
+            if let Some(ui) = ui.upgrade() {
+                ui.show_diagnostic();
+            }
+        });
+        self.app.add_action(&diagnostic);
+
         let about = gio::SimpleAction::new("about", None);
         let window = self.window.clone();
         about.connect_activate(move |_, _| {
@@ -338,7 +348,14 @@ impl Ui {
 
         // A transport stopped while the user wants to be visible: say why.
         if state == RadioState::Idle && was_active {
-            self.toast(&format!("{} s’est arrêté : {reason}", transport.label()));
+            let toast = adw::Toast::builder()
+                .title(format!("{} s’est arrêté : {reason}", transport.label()))
+                .button_label("Diagnostic")
+                .action_name("app.diagnostic")
+                .timeout(10)
+                .build();
+            toast.set_use_markup(false);
+            self.toasts.add_toast(toast);
         }
         let any_on = self
             .state
@@ -432,6 +449,26 @@ impl Ui {
         if was_on && any {
             self.command(Command::SetVisible(true));
         }
+    }
+
+    fn show_diagnostic(self: &Rc<Self>) {
+        let ui = Rc::downgrade(self);
+        crate::diagnostic_ui::present(&self.window, move || {
+            let ui = ui.upgrade().expect("the window outlives its dialogs");
+            let settings = ui.settings.borrow();
+            let listening = matches!(
+                ui.state.borrow().radios.get(&Transport::LocalSend),
+                Some((RadioState::Up, _))
+            );
+            hulotte_core::diagnostic::Input {
+                localsend_enabled: settings.localsend,
+                localsend_port: settings.localsend_port,
+                localsend_listening: listening,
+                download_dir: settings.download_dir.clone(),
+                identity_dir: crate::settings::identity_dir(),
+                airdrop_simulation: settings.airdrop_simulation,
+            }
+        });
     }
 
     fn show_preferences(self: &Rc<Self>) {

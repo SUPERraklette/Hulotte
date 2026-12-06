@@ -27,6 +27,12 @@ Test sans interface, contre un autre appareil LocalSend :
 cargo run -p hulotte-core --example localsend_peer -- "Mon test" 53318 /tmp/hulotte-test [FICHIER…]
 ```
 
+## Diagnostic
+
+Menu ☰ > **Diagnostic** vérifie le réseau local, le pare-feu (firewalld, ufw), le port et le multicast de LocalSend, le dossier de réception, la carte Wi-Fi (d'après la liste testée par owly), owly et le Bluetooth. Un bouton **Corriger** ouvre le port dans firewalld (mot de passe demandé par le système), et le rapport se copie pour un signalement de bug.
+
+Sans interface : `cargo run -p hulotte-core --example diagnostic`.
+
 ## Distributions
 
 Hulotte demande GTK ≥ 4.14 et libadwaita ≥ 1.5, et Rust ≥ 1.88 pour compiler.

@@ -39,6 +39,11 @@ fn config_dir() -> PathBuf {
     glib::user_config_dir().join("hulotte")
 }
 
+/// Where the LocalSend TLS identity is kept.
+pub fn identity_dir() -> PathBuf {
+    config_dir().join("localsend")
+}
+
 fn path() -> PathBuf {
     config_dir().join("settings.ini")
 }
@@ -98,11 +103,8 @@ impl Settings {
             multi.add(FakeBackend::new(&self.download_dir))?;
         }
         if self.localsend {
-            let mut config = LocalSendConfig::new(
-                self.alias.clone(),
-                &self.download_dir,
-                config_dir().join("localsend"),
-            );
+            let mut config =
+                LocalSendConfig::new(self.alias.clone(), &self.download_dir, identity_dir());
             config.port = self.localsend_port;
             multi.add(LocalSendBackend::new(config))?;
         }
